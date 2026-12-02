@@ -28,15 +28,23 @@ def test_celery_beat_uses_database_scheduler() -> None:
 
 @pytest.mark.django_db
 def test_ensure_default_periodic_task() -> None:
+    from hope_dashboard.analysis.constants import AGGREGATE_SYNC_INTERVAL_HOURS
     from hope_dashboard.utils.celery_beat import DEFAULT_TASK_PATH, ensure_default_periodic_task
 
     task = ensure_default_periodic_task()
 
     assert task.task == DEFAULT_TASK_PATH
-    assert task.crontab.hour == "*/3"
+    assert task.crontab.hour == f"*/{AGGREGATE_SYNC_INTERVAL_HOURS}"
     assert task.crontab.minute == "0"
     assert task.enabled is True
     assert ensure_default_periodic_task().pk == task.pk
+
+
+def test_aggregate_cache_ttl_matches_sync_interval() -> None:
+    from hope_dashboard.analysis.constants import AGGREGATE_CACHE_SECONDS, AGGREGATE_SYNC_INTERVAL_HOURS
+
+    assert AGGREGATE_SYNC_INTERVAL_HOURS == 3
+    assert AGGREGATE_CACHE_SECONDS == 3 * 60 * 60
 
 
 @pytest.mark.django_db

@@ -79,6 +79,66 @@ def test_public_landing_page_is_open(client):
     assert response.context["total_countries_glance"] == 1
 
 
+def test_landing_ignores_other_time_grains(client):
+    _financial()
+    _financial(time_grain=TimeGrain.MONTHLY, total_usd=5000, payment_count=50)
+    _demographic()
+    _demographic(time_grain=TimeGrain.DAILY, total_beneficiaries=900, total_children=900, total_households=900)
+
+    response = client.get("/")
+
+    assert response.context["total_cash_disbursed"] == "1K"
+    assert response.context["total_payments"] == "10"
+    assert response.context["total_individuals_reached"] == "100"
+    assert response.context["total_children"] == "50"
+    assert response.context["total_households"] == "20"
+
+
+def test_landing_uses_only_sector_rows_for_countries_and_dates(client):
+    _financial()
+    _demographic()
+    _financial(
+        date=dt.date(2025, 12, 31),
+        country_slug="france",
+        dimension_type="currency",
+        dimension_value="EUR",
+    )
+
+    response = client.get("/")
+
+    assert response.context["total_countries_glance"] == 1
+    assert response.context["latest_data_str"] == "January 2024"
+
+
+def test_landing_supports_legacy_social_worker_dimension(client):
+    _demographic()
+    DemographicAggregate.objects.create(
+        date=dt.date(2024, 1, 1),
+        time_grain=TimeGrain.MONTHLY,
+        country_slug="kenya",
+        dimension_type="program_type",
+        dimension_value="SOCIAL",
+        total_beneficiaries=25,
+    )
+
+    response = client.get("/")
+
+    assert response.context["total_social_workers"] == "25"
+
+
+def test_landing_uses_real_zeroes_without_data(client):
+    response = client.get("/")
+
+    assert response.context["total_cash_disbursed"] == "0"
+    assert response.context["total_countries_glance"] == 0
+    assert response.context["total_programs_glance"] == 0
+
+    content = response.content.decode()
+    assert "1.2B" not in content
+    assert "170+" not in content
+    assert "450+" not in content
+
+
 def test_landing_includes_public_charts_data_endpoint(client):
     response = client.get("/")
     assert response.status_code == 200

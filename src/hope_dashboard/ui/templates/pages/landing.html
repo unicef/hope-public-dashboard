@@ -47,7 +47,7 @@
                             {% translate "Assistance Delivered" %}
                         </div>
                         <div id="glance-cash"
-                             class="text-4xl lg:text-5xl font-bold text-black leading-none">${{ total_cash_disbursed|default:"1.2B" }}</div>
+                             class="text-4xl lg:text-5xl font-bold text-black leading-none">${{ total_cash_disbursed|default:"0" }}</div>
                         <div class="text-base font-normal text-black/70 mt-1">{% translate "Direct cash transfers" %}</div>
                     </div>
                     <div class="grid grid-cols-2 gap-4 pt-4">
@@ -524,9 +524,15 @@ document.addEventListener('DOMContentLoaded', async function () {
     }
 
     function socialWorkerRows(rowMatches) {
-        let rows = demoData.filter(row => isSector(row) && String(row.program_type || '').toUpperCase() === 'SOCIAL' && rowMatches(row));
-        if (state.sector) rows = rows.filter(row => row.dimension_value === state.sector);
-        return rows;
+        const hasProgramTypeCohort = demoData.some(row => isSector(row) && String(row.program_type || '').toUpperCase() === 'SOCIAL');
+        if (hasProgramTypeCohort) {
+            let rows = demoData.filter(row => isSector(row) && String(row.program_type || '').toUpperCase() === 'SOCIAL' && rowMatches(row));
+            if (state.sector) rows = rows.filter(row => row.dimension_value === state.sector);
+            return rows;
+        }
+        if (state.sector) return [];
+        // Transitional: older feeds exposed the social-worker cohort as its own dimension.
+        return demoData.filter(row => row.dimension_type === 'program_type' && String(row.dimension_value || '').toUpperCase() === 'SOCIAL' && rowMatches(row));
     }
 
     function escapeHtml(value) {
@@ -1027,7 +1033,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     try {
         const [worldResponse, finResponse, demoResponse] = await Promise.all([
             fetch("{% static 'data/world.json' %}"),
-            fetch("{% url 'analysis_api:daily-aggregates-list' %}?dashboard=financial"),
+            fetch("{% url 'analysis_api:daily-aggregates-list' %}?dashboard=financial&time_grain=daily"),
             fetch("{% url 'analysis_api:daily-aggregates-list' %}?dashboard=demographic&time_grain=monthly")
         ]);
         const worldJson = await worldResponse.json();

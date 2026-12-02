@@ -8,6 +8,7 @@ from drf_spectacular.utils import OpenApiExample, OpenApiParameter, extend_schem
 from rest_framework import generics, serializers
 from rest_framework.permissions import AllowAny
 
+from ..constants import AGGREGATE_CACHE_SECONDS
 from ..models import DemographicAggregate, FinancialAggregate, TimeGrain
 from ..serializers import DemographicAggregateSerializer, FinancialAggregateSerializer
 
@@ -49,7 +50,7 @@ def _apply_common_filters(queryset: models.QuerySet, params: Any, dash_type: str
     return queryset
 
 
-@method_decorator(cache_page(60 * 60 * 6), name="dispatch")
+@method_decorator(cache_page(AGGREGATE_CACHE_SECONDS), name="dispatch")
 class AggregateListView(generics.ListAPIView):  # type: ignore[misc]
     """Public API endpoint used by the public landing page.
 

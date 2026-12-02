@@ -11,6 +11,10 @@ from django.core.cache import cache
 from django.db import models, transaction
 from tenacity import retry, stop_after_attempt, wait_exponential
 
+from hope_dashboard.analysis.constants import (
+    AGGREGATE_SYNC_INTERVAL_HOURS,
+    AGGREGATE_SYNC_LOCK_SECONDS,
+)
 from hope_dashboard.analysis.models import (
     DemographicAggregate,
     FinancialAggregate,
@@ -21,6 +25,7 @@ from hope_dashboard.analysis.models import (
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 1000
+SYNC_LOCK_KEY = "hope_dashboard:analysis:sync_daily_aggregates"
 
 # Report queries historically used a few spellings for the same cohort.
 PROGRAM_TYPE_ALIASES: dict[str, str] = {
@@ -100,7 +105,7 @@ def _process_year_data(  # noqa: PLR0913, PLR0917
 def _invalidate_aggregates_cache() -> None:
     """Drop cached aggregates API responses so dashboards show freshly synced data.
 
-    The API is decorated with ``cache_page`` (6 hours). Without this, a dashboard loaded
+    The API is decorated with ``cache_page`` (3 hours). Without this, a dashboard loaded
     before a sync keeps receiving the previous - possibly empty - payload until the TTL
     expires, even though the database has been updated.
     """
@@ -109,6 +114,25 @@ def _invalidate_aggregates_cache() -> None:
         cache.delete_pattern("views.decorators.cache.cache_header.*")
     except AttributeError:  # cache backend without delete_pattern support
         cache.clear()
+
+
+def _acquire_sync_lock() -> bool:
+    """Take a best-effort, non-blocking lock so scheduled syncs cannot overlap."""
+    try:
+        return bool(cache.add(SYNC_LOCK_KEY, "1", timeout=AGGREGATE_SYNC_LOCK_SECONDS))
+    except Exception:  # noqa: BLE001 - a cache outage must not block the synchronization
+        logger.warning(
+            "Unable to acquire the aggregate sync lock; continuing without overlap protection.",
+            exc_info=True,
+        )
+        return True
+
+
+def _release_sync_lock() -> None:
+    try:
+        cache.delete(SYNC_LOCK_KEY)
+    except Exception:  # noqa: BLE001 - never fail a completed sync because the lock cannot be released
+        logger.warning("Unable to release the aggregate sync lock.", exc_info=True)
 
 
 def _get_report_token(job: SyncDailyAggregatesJob | None = None) -> str:
@@ -123,7 +147,7 @@ def _get_report_token(job: SyncDailyAggregatesJob | None = None) -> str:
 
 
 @shared_task(name="hope_dashboard.analysis.tasks.sync_daily_aggregates", bind=True)  # type: ignore[untyped-decorator]
-def sync_daily_aggregates(
+def sync_daily_aggregates(  # noqa: C901 - orchestration is easier to follow in one place
     self: Any, pk: int | None = None, version: int | None = None, target_years: list[int] | None = None
 ) -> str:
     """Fetch Aggregate data from Country Report API and update local DB."""
@@ -135,6 +159,15 @@ def sync_daily_aggregates(
         job.save(update_fields=["error_message"])
 
     token = _get_report_token(job)
+
+    if not _acquire_sync_lock():
+        message = "Skipped: a previous aggregate synchronization is still running."
+        if job:
+            job.error_message = message
+            job.local_status = "SKIPPED"
+            job.save(update_fields=["error_message", "local_status"])
+        logger.warning(f"[Job {job_id}] {message}")
+        return message
 
     try:
         api_url = config.HOPE_COUNTRY_REPORT_API_URL
@@ -191,6 +224,8 @@ def sync_daily_aggregates(
             job.error_message = str(e)
             job.save(update_fields=["error_message"])
         raise
+    finally:
+        _release_sync_lock()
 
 
 def _prepare_sync_context(
@@ -351,7 +386,9 @@ def save_aggregates(rows: list[dict[str, Any]], year: int, model_name: str, upda
 @shared_task(name="hope_dashboard.analysis.tasks.schedule_sync_daily_aggregates")  # type: ignore[untyped-decorator]
 def schedule_sync_daily_aggregates(target_years: list[int] | None = None) -> None:
     """Periodic task to create and queue a SyncDailyAggregatesJob."""
-    job = SyncDailyAggregatesJob.objects.create(description="Scheduled Daily Aggregate Sync")
+    job = SyncDailyAggregatesJob.objects.create(
+        description=f"Scheduled {AGGREGATE_SYNC_INTERVAL_HOURS}-hourly Aggregate Sync"
+    )
 
     # Bypass job.queue() to pass custom kwargs, then manually set the queued state
     res = sync_daily_aggregates.delay(job.pk, job.version, target_years=target_years)
