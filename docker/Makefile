@@ -1,6 +1,6 @@
 # envs to set before use this script
 .ONESHELL:
-VERSION:=$(shell cd .. && uvx --with hatch-vcs hatchling metadata version)
+VERSION:=$(shell cd .. && uv version --short)
 DOCKER_IMAGE_NAME:=unicef/hope-public-dashboard
 BUILD_DATE:="$(shell date +"%Y-%m-%d %H:%M")"
 SOURCE_COMMIT=$(shell git rev-parse --short HEAD)

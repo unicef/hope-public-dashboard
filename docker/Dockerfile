@@ -62,14 +62,11 @@ RUN pip install --no-cache-dir uwsgi uv
 # ------- production only deps -------
 FROM builder AS production
 
-ARG VERSION
-
 ENV PATH=/venv/bin:/usr/local/bin:/usr/bin:/bin \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/venv \
-    VIRTUAL_ENV=/venv \
-    SETUPTOOLS_SCM_PRETEND_VERSION=${VERSION:-0.0.0.dev0}
+    VIRTUAL_ENV=/venv
 
 WORKDIR /app
 COPY uv.lock README.md MANIFEST.in pyproject.toml /app/

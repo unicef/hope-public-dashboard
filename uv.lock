@@ -1304,6 +1304,7 @@ wheels = [
 
 [[package]]
 name = "hope-public-dashboard"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "celery" },
