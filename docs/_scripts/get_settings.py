@@ -1,4 +1,3 @@
-from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -23,10 +22,14 @@ TERMS = {}
 index = "settings.md"
 
 FILE = Path("src/hope_dashboard/config/__init__.py").absolute()
-res = FILE.read_text()
-buf = StringIO(res)
-exec_code = compile(res, "mulstring", "exec")
-exec(exec_code)  # noqa S102
+source = FILE.read_text()
+# Execute only the settings declarations. The module tail instantiates SmartEnv and
+# loads the Celery app; the relative import in that tail cannot resolve when this
+# file is executed standalone during a docs build.
+declarations = source.split("\nenv = SmartEnv", 1)[0]
+if declarations == source:
+    raise RuntimeError(f"Could not find the settings declarations in {FILE}")
+exec(compile(declarations, str(FILE), "exec"))  # noqa: S102
 
 for k, v in DEFAULTS.items():
     TERMS[k] = MASK.format(name=k, type=v[0], default=v[1])
