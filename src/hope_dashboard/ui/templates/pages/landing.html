@@ -481,6 +481,23 @@ document.addEventListener('DOMContentLoaded', async function () {
         chart.showLoading({ text: '{{ t_loading|escapejs }}', color: '#00AEEF', textColor: '#000000', maskColor: 'rgba(255,255,255,0.75)' });
     });
 
+    function resizeCharts() {
+        mapChart.resize();
+        trendsChart.resize();
+        sectorChart.resize();
+        mechanismChart.resize();
+    }
+
+    window.addEventListener('resize', resizeCharts);
+    if ('ResizeObserver' in window) {
+        const chartResizeObserver = new ResizeObserver(resizeCharts);
+        ['world-map-chart', 'trends-chart', 'sector-chart', 'mechanism-chart'].forEach(id => {
+            const container = document.getElementById(id);
+            if (container) chartResizeObserver.observe(container);
+        });
+    }
+    window.requestAnimationFrame(resizeCharts);
+
     let finData = [];
     let demoData = [];
     let years = [];
@@ -1079,12 +1096,6 @@ document.addEventListener('DOMContentLoaded', async function () {
         setText('map-summary', '{{ t_load_error|escapejs }}');
     }
 
-    window.addEventListener('resize', function () {
-        mapChart.resize();
-        trendsChart.resize();
-        sectorChart.resize();
-        mechanismChart.resize();
-    });
 });
     </script>
 {% endblock extra_js %}

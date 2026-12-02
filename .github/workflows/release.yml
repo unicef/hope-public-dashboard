@@ -2,7 +2,7 @@
 name: Release to PyPI
 on:
   push:
-    tags: ["*"]
+    tags: ["v*.*.*"]
 
 env:
   dists-artifact-name: python-package-distributions
@@ -21,6 +21,13 @@ jobs:
           cache-dependency-glob: "pyproject.toml"
           github-token: ${{ secrets.GITHUB_TOKEN }}
           python-version: "3.14"
+      - name: Verify tag matches project version
+        run: |
+          version=$(uv version --short)
+          if [ "v$version" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error file=pyproject.toml::Tag ${GITHUB_REF_NAME} does not match project version v${version}"
+            exit 1
+          fi
       - name: Build package
         run: uv build --python 3.14 --python-preference only-managed --sdist --wheel . --out-dir dist
       - name: Store the distribution packages
