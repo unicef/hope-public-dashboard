@@ -1,6 +1,8 @@
 import logging
 from pathlib import Path
 
+from hope_dashboard import get_full_version
+
 from . import logging_conf, env  # noqa
 
 logger = logging.getLogger(__name__)
@@ -8,6 +10,7 @@ logger = logging.getLogger(__name__)
 PACKAGE_DIR = Path(__file__).parent.parent  # hope_dashboard/
 SOURCE_DIR = PACKAGE_DIR.parent  # src/
 PROJECT_DIR = SOURCE_DIR.parent
+VERSION = get_full_version()
 ALLOWED_HOSTS = ["*"]
 INSTALLED_APPS = [
     # Default apps:
@@ -103,6 +106,7 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "unicef_security.middleware.UNICEFSocialAuthExceptionMiddleware",
+    "hope_dashboard.middlewares.version.VersionMiddleware",
     *env("EXTRA_MIDDLEWARES"),
 ]
 SECRET_KEY = env("SECRET_KEY")

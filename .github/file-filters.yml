@@ -3,7 +3,7 @@ docker: &docker
   - added|modified: './docker/**/*'
   - added|modified: './docker/*'
 
-code_conventions: &dependencies
+code_conventions: &code_conventions
   - '.mypy.ini'
   - '.pre-commit-config.yaml'
   - 'pytest.ini'
@@ -48,6 +48,10 @@ lint:
 
 docs:
   - added|modified: './docs/**/*'
-  - modified: './src/hope_dashboard/config/__init__.py'
+  - added|modified: 'src/**'
+  - 'mkdocs.yaml'
+  - 'pyproject.toml'
+  - 'tox.ini'
+  - 'uv.lock'
   - modified: './.github/workflows/docs.yml'
   - modified: './.github/file-filters.yml'

@@ -43,10 +43,19 @@ jobs:
             uv.lock
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify tag matches project version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(uv version --short)
+          if [ "v$version" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error file=pyproject.toml::Tag ${GITHUB_REF_NAME} does not match project version v${version}"
+            exit 1
+          fi
+
       - name: Calculate build metadata
         id: config
         run: |
-          version=$(uvx --with hatch-vcs hatchling metadata version)
+          version=$(uv version --short)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
 

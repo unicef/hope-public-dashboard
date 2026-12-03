@@ -139,6 +139,14 @@ def test_landing_uses_real_zeroes_without_data(client):
     assert "450+" not in content
 
 
+def test_response_exposes_dashboard_version(client):
+    from hope_dashboard import VERSION
+
+    response = client.get("/")
+
+    assert response["X-Hope-Dashboard-Version"] == VERSION
+
+
 def test_landing_includes_public_charts_data_endpoint(client):
     response = client.get("/")
     assert response.status_code == 200

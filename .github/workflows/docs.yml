@@ -7,6 +7,10 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yaml'
+      - 'src/**'
+      - 'pyproject.toml'
+      - 'tox.ini'
+      - 'uv.lock'
       - './.github/workflows/docs.yml'
   pull_request:
     branches:
@@ -17,6 +21,10 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yaml'
+      - 'src/**'
+      - 'pyproject.toml'
+      - 'tox.ini'
+      - 'uv.lock'
       - './.github/workflows/docs.yml'
 
 #  schedule:
@@ -47,7 +55,7 @@ jobs:
         name: Check for file changes
         uses: dorny/paths-filter@v4
         with:
-          base: ${{ github.ref }}
+          base: ${{ github.event_name == 'pull_request' && github.base_ref || github.ref }}
           token: ${{ github.token }}
           filters: .github/file-filters.yml
   generate:
@@ -74,7 +82,7 @@ jobs:
   # Deployment job
   deploy:
     needs: generate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

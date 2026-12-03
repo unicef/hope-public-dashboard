@@ -11,4 +11,3 @@ tests/
 mypy_tools/
 
 !.git
-!src/hope_dashboard/version.py
