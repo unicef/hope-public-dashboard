@@ -146,8 +146,46 @@ def _get_report_token(job: SyncDailyAggregatesJob | None = None) -> str:
     return token
 
 
+def _sync_query_config(  # noqa: PLR0913, PLR0917
+    task: Any,
+    api_url: str,
+    headers: dict[str, str],
+    job_id: str,
+    query_id: int,
+    model_name: str,
+    update_fields: list[str],
+    target_years: list[int] | None,
+) -> tuple[int, list[str]]:
+    """Sync all target years for a single Country Report query configuration."""
+    try:
+        _office_slug, datasets = _prepare_sync_context(api_url, str(query_id), headers, job_id)
+    except Exception as e:
+        logger.exception(f"[Job {job_id}] Error preparing sync context for query {query_id}: {e}")
+        return 0, [f"{model_name} query {query_id}: {e}"]
+
+    years_to_sync = _determine_target_years(datasets, target_years)
+    base_url = f"{api_url}queries/{query_id}/dataset/"
+    synced_rows = 0
+    errors: list[str] = []
+
+    for idx, target_year in enumerate(years_to_sync, 1):
+        task.update_state(
+            state="PROGRESS",
+            meta={"current_year": target_year, "model": model_name, "progress": f"{idx}/{len(years_to_sync)}"},
+        )
+        try:
+            synced_rows += _process_year_data(
+                target_year, datasets, base_url, headers, job_id, model_name, update_fields
+            )
+        except Exception as e:
+            logger.exception(f"[Job {job_id}] Error syncing {model_name} for year {target_year}: {e}")
+            errors.append(f"{model_name} Year {target_year}: {e}")
+
+    return synced_rows, errors
+
+
 @shared_task(name="hope_dashboard.analysis.tasks.sync_daily_aggregates", bind=True)  # type: ignore[untyped-decorator]
-def sync_daily_aggregates(  # noqa: C901 - orchestration is easier to follow in one place
+def sync_daily_aggregates(
     self: Any, pk: int | None = None, version: int | None = None, target_years: list[int] | None = None
 ) -> str:
     """Fetch Aggregate data from Country Report API and update local DB."""
@@ -172,50 +210,41 @@ def sync_daily_aggregates(  # noqa: C901 - orchestration is easier to follow in 
     try:
         api_url = config.HOPE_COUNTRY_REPORT_API_URL
         headers = {"Authorization": f"Token {token}"}
-
-        configs = [
-            (config.HOPE_FINANCIAL_REPORT_QUERY_ID, "FinancialAggregate", ["total_usd", "total_qty", "payment_count"]),
-            (
-                config.HOPE_DEMOGRAPHIC_REPORT_QUERY_ID,
-                "DemographicAggregate",
-                ["total_beneficiaries", "total_children", "total_pwd", "total_households"],
-            ),
+        active_configs = [
+            cfg
+            for cfg in (
+                (
+                    config.HOPE_FINANCIAL_REPORT_QUERY_ID,
+                    "FinancialAggregate",
+                    ["total_usd", "total_qty", "payment_count"],
+                ),
+                (
+                    config.HOPE_DEMOGRAPHIC_REPORT_QUERY_ID,
+                    "DemographicAggregate",
+                    ["total_beneficiaries", "total_children", "total_pwd", "total_households"],
+                ),
+            )
+            if cfg[0]
         ]
 
         total_rows = 0
-        errors = []
+        errors: list[str] = []
 
-        for query_id, model_name, update_fields in configs:
-            if not query_id:
-                continue
+        for query_id, model_name, update_fields in active_configs:
+            rows, query_errors = _sync_query_config(
+                self, api_url, headers, job_id, query_id, model_name, update_fields, target_years
+            )
+            total_rows += rows
+            errors.extend(query_errors)
 
-            context = _prepare_sync_context(api_url, str(query_id), headers, job_id)
-            if not context:
-                errors.append(f"Failed to prepare sync context for query {query_id}")
-                continue
+        if total_rows > 0:
+            _invalidate_aggregates_cache()
 
-            office_slug, datasets = context
-            years_to_sync = _determine_target_years(datasets, target_years)
+        if errors:
+            raise RuntimeError("\n".join(errors))
 
-            base_url = f"{api_url}queries/{query_id}/dataset/"
-            for idx, target_year in enumerate(years_to_sync, 1):
-                self.update_state(
-                    state="PROGRESS",
-                    meta={"current_year": target_year, "model": model_name, "progress": f"{idx}/{len(years_to_sync)}"},
-                )
-                try:
-                    total_rows += _process_year_data(
-                        target_year, datasets, base_url, headers, job_id, model_name, update_fields
-                    )
-                except Exception as e:
-                    logger.exception(f"[Job {job_id}] Error syncing {model_name} for year {target_year}: {e}")
-                    errors.append(f"{model_name} Year {target_year}: {e}")
-
-        _invalidate_aggregates_cache()
-
-        if errors and job:
-            job.error_message = "\n".join(errors)
-            job.save(update_fields=["error_message"])
+        if active_configs and total_rows == 0:
+            raise RuntimeError("Sync returned 0 rows from Country Report API.")
 
         return f"Successfully synced {total_rows} rows."
 
@@ -230,30 +259,25 @@ def sync_daily_aggregates(  # noqa: C901 - orchestration is easier to follow in 
 
 def _prepare_sync_context(
     api_url: str, query_id: str, headers: dict[str, str], job_id: str
-) -> tuple[str, list[dict[str, Any]]] | None:
+) -> tuple[str, list[dict[str, Any]]]:
     """Fetch query and available datasets."""
+    url = f"{api_url}queries/{query_id}/dataset"
+    logger.info(f"[Job {job_id}] Fetching datasets from: {url}")
+    resp = _fetch_url_with_retry(url, headers, 10)
+
+    # API URL usually ends with /offices/<slug>/
+    # e.g. https://.../api/offices/global/
     try:
-        url = f"{api_url}queries/{query_id}/dataset"
-        logger.info(f"[Job {job_id}] Fetching datasets from: {url}")
-        resp = _fetch_url_with_retry(url, headers, 10)
+        office_slug = api_url.rstrip("/").split("/")[-1]
+    except IndexError:
+        office_slug = "global"
 
-        # API URL usually ends with /offices/<slug>/
-        # e.g. https://.../api/offices/global/
-        try:
-            office_slug = api_url.rstrip("/").split("/")[-1]
-        except IndexError:
-            office_slug = "global"
+    datasets = resp.json()
+    if isinstance(datasets, dict) and "results" in datasets:
+        datasets = datasets["results"]
 
-        datasets = resp.json()
-        if isinstance(datasets, dict) and "results" in datasets:
-            datasets = datasets["results"]
-
-        logger.info(f"[Job {job_id}] Found {len(datasets)} datasets for office '{office_slug}'")
-        return office_slug, datasets
-
-    except Exception:
-        logger.exception(f"[Job {job_id}] Error preparing sync context")
-        return None
+    logger.info(f"[Job {job_id}] Found {len(datasets)} datasets for office '{office_slug}'")
+    return office_slug, datasets
 
 
 def _find_dataset_id_for_year(datasets: list[dict[str, Any]], year: int) -> int | None:
@@ -280,11 +304,7 @@ def _fetch_all_pages(data_endpoint: str, headers: dict[str, str], job_id: str) -
     while current_url:
         page_count += 1
         logger.info(f"[Job {job_id}] Fetching page {page_count}...")
-        try:
-            response = _fetch_url_with_retry(current_url, headers, 60)
-        except Exception as e:
-            logger.exception(f"[Job {job_id}] Error fetching page {page_count}: {e}")
-            break
+        response = _fetch_url_with_retry(current_url, headers, 60)
 
         raw_data: dict[str, Any] = response.json()
         if isinstance(raw_data, dict) and "results" in raw_data:

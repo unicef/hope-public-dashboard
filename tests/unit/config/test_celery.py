@@ -26,6 +26,16 @@ def test_celery_beat_uses_database_scheduler() -> None:
     assert settings.CELERY_BEAT_SCHEDULER == "django_celery_beat.schedulers:DatabaseScheduler"
 
 
+def test_celery_default_queue_uses_quorum_type() -> None:
+    from django.conf import settings
+
+    from hope_dashboard.config.celery import app
+
+    assert settings.CELERY_TASK_DEFAULT_QUEUE == "default"
+    assert settings.CELERY_TASK_DEFAULT_QUEUE_TYPE == "quorum"
+    assert app.amqp.queues["default"].queue_arguments == {"x-queue-type": "quorum"}
+
+
 @pytest.mark.django_db
 def test_ensure_default_periodic_task() -> None:
     from hope_dashboard.analysis.constants import AGGREGATE_SYNC_INTERVAL_HOURS
